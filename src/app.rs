@@ -290,9 +290,7 @@ impl App {
                         KeyCode::BackTab => self.ui_state.switch_tabs_backward(),
                         KeyCode::Down => self.ui_state.switch_control_focus_forwards(),
                         KeyCode::Up => {
-                            if self.pick_previous_task_name() {
-                                self.sync_history_selection();
-                            } else {
+                            if !self.pick_previous_task_name() {
                                 self.ui_state.switch_control_focus_backwards()
                             }
                         }
@@ -456,7 +454,12 @@ impl App {
             return false;
         }
 
-        set_task_name_from_previous_tasks(input_state, completed_tasks);
+        let selected = set_task_name_from_previous_tasks(
+            input_state,
+            completed_tasks,
+            self.ui_state.history_selection,
+        );
+        self.ui_state.history_selection = selected;
 
         true
     }

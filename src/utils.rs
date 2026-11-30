@@ -161,15 +161,39 @@ pub fn open_in_default_app(path: &std::path::Path) -> Result<(), String> {
 pub fn set_task_name_from_previous_tasks(
     input_state: &mut Input,
     completed_tasks: MutexGuard<'_, Vec<CompletedTask>>,
-) {
-    match find_completed_task_index(&completed_tasks, &input_state.input) {
-        Some(0) => input_state.set_input(String::new()),
-        Some(idx) => input_state.set_input(completed_tasks[idx - 1].name.to_owned()),
-        None => {
-            if let Some(last_completed_task) = completed_tasks.last() {
-                input_state.set_input(last_completed_task.name.to_owned());
-            }
+    current_index: Option<usize>,
+) -> Option<usize> {
+    // При повторяющихся названиях искать позицию по тексту нельзя: rposition
+    // всегда вернёт последнее вхождение, и навигация зациклится. Если поле
+    // всё ещё содержит выбранную ранее задачу, идём от сохранённого индекса.
+    let index = match current_index {
+        Some(index)
+            if completed_tasks
+                .get(index)
+                .map(|task| task.name == input_state.input)
+                .unwrap_or(false) =>
+        {
+            Some(index)
         }
+        _ => find_completed_task_index(&completed_tasks, &input_state.input),
+    };
+
+    match index {
+        Some(0) => {
+            input_state.set_input(String::new());
+
+            None
+        }
+        Some(index) => {
+            input_state.set_input(completed_tasks[index - 1].name.to_owned());
+
+            Some(index - 1)
+        }
+        None => completed_tasks.last().map(|task| {
+            input_state.set_input(task.name.to_owned());
+
+            completed_tasks.len() - 1
+        }),
     }
 }
 
@@ -231,18 +255,23 @@ mod tests {
             completed_task("second"),
             completed_task("third"),
         ]);
+        let mut current = None;
 
-        set_task_name_from_previous_tasks(&mut input, tasks.lock().unwrap());
+        current = set_task_name_from_previous_tasks(&mut input, tasks.lock().unwrap(), current);
         assert_eq!(input.input, "third");
+        assert_eq!(current, Some(2));
 
-        set_task_name_from_previous_tasks(&mut input, tasks.lock().unwrap());
+        current = set_task_name_from_previous_tasks(&mut input, tasks.lock().unwrap(), current);
         assert_eq!(input.input, "second");
+        assert_eq!(current, Some(1));
 
-        set_task_name_from_previous_tasks(&mut input, tasks.lock().unwrap());
+        current = set_task_name_from_previous_tasks(&mut input, tasks.lock().unwrap(), current);
         assert_eq!(input.input, "first");
+        assert_eq!(current, Some(0));
 
-        set_task_name_from_previous_tasks(&mut input, tasks.lock().unwrap());
+        current = set_task_name_from_previous_tasks(&mut input, tasks.lock().unwrap(), current);
         assert_eq!(input.input, "");
+        assert_eq!(current, None);
     }
 }
 
@@ -380,8 +409,37 @@ mod history_tests {
         ]);
 
         input.set_input("second".to_string());
-        set_task_name_from_previous_tasks(&mut input, tasks.lock().unwrap());
+        let current = set_task_name_from_previous_tasks(&mut input, tasks.lock().unwrap(), None);
 
         assert_eq!(input.input, "first");
+        assert_eq!(current, Some(0));
+    }
+
+    #[test]
+    fn steps_back_through_duplicate_task_names() {
+        let mut input = Input::init();
+        let tasks = Mutex::new(vec![
+            completed_task("first"),
+            completed_task("duplicate"),
+            completed_task("third"),
+            completed_task("duplicate"),
+        ]);
+        let mut current = None;
+
+        current = set_task_name_from_previous_tasks(&mut input, tasks.lock().unwrap(), current);
+        assert_eq!(input.input, "duplicate");
+        assert_eq!(current, Some(3));
+
+        current = set_task_name_from_previous_tasks(&mut input, tasks.lock().unwrap(), current);
+        assert_eq!(input.input, "third");
+        assert_eq!(current, Some(2));
+
+        current = set_task_name_from_previous_tasks(&mut input, tasks.lock().unwrap(), current);
+        assert_eq!(input.input, "duplicate");
+        assert_eq!(current, Some(1));
+
+        current = set_task_name_from_previous_tasks(&mut input, tasks.lock().unwrap(), current);
+        assert_eq!(input.input, "first");
+        assert_eq!(current, Some(0));
     }
 }
